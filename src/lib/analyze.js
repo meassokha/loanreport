@@ -1,10 +1,18 @@
 export const OUTCOMES = [
-  { key: 'disbursed', label: 'Disbursed', color: 'var(--series-1)' },
-  { key: 'approved', label: 'Approved, not disbursed', color: 'var(--series-3)' },
+  { key: 'active', label: 'Active (open)', color: 'var(--series-1)' },
+  { key: 'closed', label: 'Paid off (closed)', color: 'var(--series-3)' },
   { key: 'rejected', label: 'Rejected', color: 'var(--series-2)' },
-  { key: 'pending', label: 'Pending / other', color: 'var(--muted-series)' },
 ]
 export const outcomeLabel = Object.fromEntries(OUTCOMES.map((o) => [o.key, o.label]))
+
+export const FEES = [
+  { key: 'upfrontUsd', field: 'upfrontFee', label: 'Upfront fee', color: 'var(--series-1)' },
+  { key: 'disburseUsd', field: 'disburseFee', label: 'Disbursement fee', color: 'var(--series-3)' },
+  { key: 'processingUsd', field: 'processingFee', label: 'Processing fee', color: 'var(--series-2)' },
+]
+
+export const isDisbursed = (r) => r.outcome === 'active' || r.outcome === 'closed'
+export const passedDecision = (r) => r.appStatus === 'APPROVED'
 
 const int = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
@@ -18,46 +26,65 @@ export const toUsd = (r, amount, rate) => (r.currency === 'KHR' ? amount / rate 
 export const isoDay = (ms) => (ms == null ? '' : new Date(ms).toISOString().slice(0, 10))
 export const dateTime = (ms) => (ms == null ? '' : new Date(ms).toISOString().slice(0, 16).replace('T', ' '))
 
-// Overlapping exports repeat applications; the most recently generated file wins.
+// Overlapping exports repeat applications; the most recently generated file wins,
+// so an application that moved from pending to open takes its newer status.
 export function mergeFiles(files) {
   const active = files.filter((f) => f.active).sort((a, b) => a.meta.generatedAt - b.meta.generatedAt)
-  if (active.length === 1) return { records: active[0].records, duplicates: 0 }
   const byId = new Map()
   let total = 0
   for (const file of active) {
     for (const r of file.records) { byId.set(r.id, r); total++ }
   }
-  return { records: [...byId.values()], duplicates: total - byId.size }
+  const unique = [...byId.values()]
+  const records = analysable(unique)
+  return { records, duplicates: total - unique.length, excluded: unique.length - records.length }
 }
 
-export const EMPTY_FILTERS = { from: '', to: '', currency: '', channel: '', segment: '', province: '', occupation: '', outcome: '' }
+export const analysable = (records) => records.filter((r) => r.outcome !== 'excluded')
+
+export const EMPTY_FILTERS = { from: '', to: '', currency: '', channel: '', whitelist: '', industry: '', segment: '', province: '', occupation: '', outcome: '' }
+const EXACT = Object.keys(EMPTY_FILTERS).filter((k) => k !== 'from' && k !== 'to')
+
+// "approved" is not a status of its own: it covers every disbursed loan, open or closed.
+const matches = (r, key, wanted) => (key === 'outcome' && wanted === 'approved' ? isDisbursed(r) : r[key] === wanted)
 
 export function applyFilters(records, filters) {
   const from = filters.from ? Date.parse(`${filters.from}T00:00:00Z`) : null
   const to = filters.to ? Date.parse(`${filters.to}T00:00:00Z`) + 86400000 : null
-  const exact = ['currency', 'channel', 'segment', 'province', 'occupation', 'outcome'].filter((k) => filters[k])
+  const exact = EXACT.filter((k) => filters[k])
   if (from == null && to == null && !exact.length) return records
   return records.filter((r) => {
     if (from != null && !(r.applied >= from)) return false
     if (to != null && !(r.applied < to)) return false
-    return exact.every((k) => r[k] === filters[k])
+    return exact.every((k) => matches(r, k, filters[k]))
   })
 }
 
-const emptyStats = () => ({ apps: 0, disbursed: 0, approved: 0, rejected: 0, pending: 0, requestedUsd: 0, disbursedUsd: 0, feesUsd: 0 })
+const emptyStats = () => ({
+  apps: 0, active: 0, closed: 0, rejected: 0, disbursed: 0, passed: 0, passedRejected: 0,
+  requestedUsd: 0, disbursedUsd: 0, upfrontUsd: 0, disburseUsd: 0, processingUsd: 0, revenueUsd: 0,
+})
 
 function add(s, r, rate) {
   s.apps++
   s[r.outcome]++
   s.requestedUsd += toUsd(r, r.requested, rate)
-  if (r.outcome === 'disbursed') {
-    s.disbursedUsd += toUsd(r, r.disbursed, rate)
-    s.feesUsd += toUsd(r, r.fees, rate)
+  if (passedDecision(r)) {
+    s.passed++
+    if (r.outcome === 'rejected') s.passedRejected++
+  }
+  if (!isDisbursed(r)) return
+  s.disbursed++
+  s.disbursedUsd += toUsd(r, r.disbursed, rate)
+  // Revenue is fees only; interest is not counted.
+  for (const fee of FEES) {
+    const amount = toUsd(r, r[fee.field], rate)
+    s[fee.key] += amount
+    s.revenueUsd += amount
   }
 }
 
-// "approved" counts approvals that were never booked; totalApproved includes the booked ones.
-export const totalApproved = (s) => s.approved + s.disbursed
+export const approvalRate = (s) => (s.apps ? (s.disbursed / s.apps) * 100 : 0)
 
 export function summarize(records, rate) {
   const s = emptyStats()
@@ -113,19 +140,27 @@ const band = (value, edges, prefix = '') => {
   return `Over ${prefix}${fmt(low)}`
 }
 const AMOUNT_EDGES = [50, 100, 200, 500, 1000, 2000, 5000]
-const INCOME_EDGES = [150, 250, 350, 500, 750, 1000, 2000, 5000]
 const bandOrder = (label) => (label === 'Not recorded' ? Infinity : label.startsWith('Over') ? 1e12 : Number(label.replace(/[$,]/g, '').split('–')[0]))
 
+// Score bands from low to high, then CBC exclusion codes, then everything without a score.
+const cbcOrder = (label) => {
+  const number = Number(/\d+/.exec(label)?.[0] ?? 0)
+  if (label.startsWith('Score')) return label.includes('or less') ? 0 : number
+  if (label.startsWith('SE')) return 10000 + number
+  return label === 'No CBC score' ? 30000 : 20000
+}
+
 export const DIMENSIONS = [
+  { id: 'term', label: 'Loan term (months)', of: (r) => r.term, order: (k) => Number(k) || 1e9, name: (k) => (k === 'Not recorded' ? k : `${k} month${k === '1' ? '' : 's'}`) },
+  { id: 'cbc', label: 'CBC score', of: (r) => r.cbc, order: cbcOrder, unknown: (k) => !/^(Score|SE)/.test(k) },
+  { id: 'occupation', label: 'Occupation', of: (r) => r.occupation },
+  { id: 'whitelist', label: 'Whitelist program', of: (r) => r.whitelist },
+  { id: 'industry', label: 'Industry', of: (r) => r.industry },
   { id: 'province', label: 'Province', of: (r) => r.province },
   { id: 'segment', label: 'Customer segment', of: (r) => r.segment },
-  { id: 'occupation', label: 'Occupation', of: (r) => r.occupation },
   { id: 'amount', label: 'Requested amount (USD)', of: (r, rate) => band(toUsd(r, r.requested, rate), AMOUNT_EDGES, '$'), order: bandOrder },
-  { id: 'income', label: 'Monthly income (as reported)', of: (r) => band(r.income, INCOME_EDGES), order: bandOrder },
-  { id: 'term', label: 'Loan term (months)', of: (r) => r.term, order: Number },
   { id: 'currency', label: 'Currency', of: (r) => r.currency },
   { id: 'channel', label: 'Application channel', of: (r) => r.channel },
-  { id: 'cbc', label: 'CBC score', of: (r) => r.cbc },
   { id: 'branch', label: 'Booking branch', of: (r) => r.branch },
   { id: 'employer', label: 'Employer', of: (r) => r.employer },
   { id: 'officer', label: 'Loan officer', of: (r) => r.officer },
@@ -133,9 +168,23 @@ export const DIMENSIONS = [
   { id: 'product', label: 'Product', of: (r) => r.product },
   { id: 'custStatus', label: 'Customer status', of: (r) => ({ N: 'New', E: 'Existing' })[r.custStatus] ?? r.custStatus },
 ]
+export const dimensionById = (id) => DIMENSIONS.find((d) => d.id === id)
 
-export const breakdown = (records, dimension, rate) =>
-  groupBy(records, (r) => dimension.of(r, rate) || 'Not recorded', rate)
+// Groups come back in the dimension's natural order, or by volume when it has none.
+export function breakdown(records, dimension, rate) {
+  const rows = groupBy(records, (r) => dimension.of(r, rate) || 'Not recorded', rate)
+  for (const g of rows) g.name = dimension.name?.(g.key) ?? g.key
+  return rows.sort((a, b) => (dimension.order ? dimension.order(a.key) - dimension.order(b.key) : b.apps - a.apps))
+}
+
+export const isUnknown = (dimension, key) => dimension.unknown?.(key) ?? key === 'Not recorded'
+
+export function median(values) {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
 
 export function distinct(records, key) {
   const set = new Set()
@@ -147,7 +196,9 @@ const CSV_COLUMNS = [
   ['App_Id', (r) => r.id], ['Applied', (r) => dateTime(r.applied)], ['Customer', (r) => r.name], ['CIF', (r) => r.cif],
   ['Phone', (r) => r.phone], ['App_Status', (r) => r.appStatus], ['Loan_Status', (r) => r.loanStatus],
   ['Outcome', (r) => outcomeLabel[r.outcome]], ['Currency', (r) => r.currency], ['Requested', (r) => r.requested],
-  ['Disbursed', (r) => r.disbursed], ['Term', (r) => r.term], ['Segment', (r) => r.segment],
+  ['Disbursed', (r) => r.disbursed], ['Upfront_Fee', (r) => r.upfrontFee], ['Disburse_Fee', (r) => r.disburseFee],
+  ['Processing_Fee', (r) => r.processingFee], ['Term', (r) => r.term], ['Whitelist_Program', (r) => r.whitelist],
+  ['Industry', (r) => r.industry], ['Segment', (r) => r.segment],
   ['Occupation', (r) => r.occupation], ['Province', (r) => r.province], ['Employer', (r) => r.employer],
   ['Monthly_Income', (r) => r.income], ['CBC', (r) => r.cbc], ['Reason', (r) => r.reasonRaw],
 ]

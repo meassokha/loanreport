@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { applyFilters, fmt, periodLabel, summarize, timeline, totalApproved, usd } from '../lib/analyze.js'
+import { analysable, applyFilters, approvalRate, fmt, periodLabel, summarize, timeline, usd } from '../lib/analyze.js'
 import { Card } from './charts.jsx'
 import StatsTable from './StatsTable.jsx'
 
@@ -14,7 +14,7 @@ export default function Periods({ files, records, filters, rate }) {
   const perFile = useMemo(() => files
     .filter((f) => f.active)
     .map((f) => {
-      const s = summarize(applyFilters(f.records, filters), rate)
+      const s = summarize(applyFilters(analysable(f.records), filters), rate)
       return { ...s, key: f.key, name: `${f.meta.period.replace(/^From:\s*/i, '') || f.name}`, start: s.min ?? 0 }
     })
     .sort((a, b) => a.start - b.start), [files, filters, rate])
@@ -22,10 +22,13 @@ export default function Periods({ files, records, filters, rate }) {
 
   const metrics = [
     ['Applications', (m) => m.apps, fmt],
-    ['Approval rate', (m) => (m.apps ? (totalApproved(m) / m.apps) * 100 : 0), (v) => `${v.toFixed(1)}%`, 'pts'],
+    ['Approval rate', approvalRate, (v) => `${v.toFixed(2)}%`, 'pts'],
     ['Disbursed loans', (m) => m.disbursed, fmt],
-    ['Take-up rate', (m) => (totalApproved(m) ? (m.disbursed / totalApproved(m)) * 100 : 0), (v) => `${v.toFixed(1)}%`, 'pts'],
+    ['Active loans', (m) => m.active, fmt],
+    ['Paid off loans', (m) => m.closed, fmt],
+    ['Rejected', (m) => m.rejected, fmt],
     ['Disbursed USD', (m) => m.disbursedUsd, usd],
+    ['Fee revenue USD', (m) => m.revenueUsd, usd],
     ['Requested USD', (m) => m.requestedUsd, usd],
   ]
 

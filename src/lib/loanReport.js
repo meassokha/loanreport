@@ -45,16 +45,45 @@ export function reasonCategory(raw) {
   return s
 }
 
+export function cbcScore(raw) {
+  const s = text(raw)
+  return /^\d+(\.\d+)?$/.test(s) ? Number(s) : null
+}
+
 export function cbcGroup(raw) {
   const s = text(raw)
   if (!s) return 'No CBC score'
-  if (/^[A-Z]{2}\d*$/i.test(s)) return s.toUpperCase()
-  const n = Number(s)
-  if (!Number.isFinite(n)) return 'Other'
-  if (n < 400) return 'Score below 400'
-  if (n >= 800) return 'Score 800+'
+  if (/^SE\d+$/i.test(s)) return s.toUpperCase()
+  if (/^B2B/i.test(s)) return 'CBC data error'
+  const n = cbcScore(s)
+  if (n == null) return 'Other'
+  if (n <= 100) return 'Score 100 or less'
+  if (n < 400) return 'Score 101–399'
+  if (n >= 1000) return 'Score 1000+'
   const low = Math.floor(n / 100) * 100
   return `Score ${low}–${low + 99}`
+}
+
+// Loan_Status decides the result. App_Status APPROVED only means the application passed the app decision.
+// Pending, pending disbursement and any other status are left out of the analysis.
+export function outcomeOf(loanStatus) {
+  const s = text(loanStatus).toUpperCase()
+  if (s.startsWith('OPEN')) return 'active'
+  if (s.startsWith('CLOSE')) return 'closed'
+  if (s.startsWith('REJECT')) return 'rejected'
+  return 'excluded'
+}
+
+const OCCUPATIONS = {
+  EMP: 'Employee', WORKER: 'Worker', SELFEMP: 'Self-employed', OTHER: 'Other', FARMER: 'Farmer',
+  GOV_OFF: 'Government officer', STUDENT: 'Student', HOUSE_WIFE: 'Housewife', PROFESSOR: 'Professor',
+  UNEMP: 'Unemployed', EMPR: 'Employer', MONK: 'Monk', JEWELLER: 'Jeweller', MONEY: 'Money business',
+  PAWNSHP: 'Pawnshop', TVLAGENT: 'Travel agent', CASINO: 'Casino', BROKER: 'Broker', PEP: 'Politically exposed person',
+  MNGM_STAFF: 'Management staff',
+}
+const occupationName = (v) => {
+  const code = text(v).replace(/^OCC_/, '')
+  return OCCUPATIONS[code] ?? code
 }
 
 const COLUMNS = {
@@ -65,6 +94,7 @@ const COLUMNS = {
   maturity: 'maturity_date', currency: 'currency', requested: 'requested_amount', disbursed: 'amount_disbursed',
   cycle: 'loan_cycle', term: 'loan_term', rate: 'int_rate', upfrontFee: 'upfront_fee',
   disburseFee: 'disburse_fee', processingFee: 'processing_fee', agent: 'wcx_name', province: 'province',
+  whitelist: 'whitelist_program', industry: 'industry',
   employer: 'company_name', occupation: 'occupation', income: 'monthly_income', reason: 'rejected_reason',
   custStatus: 'cust_status',
 }
@@ -74,18 +104,14 @@ const normalize = (h) => (h ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
 function toRecord(row, at) {
   const get = (k) => (at[k] === undefined ? undefined : row[at[k]])
   const appStatus = text(get('appStatus')).toUpperCase()
+  const loanStatus = text(get('loanStatus')).toUpperCase()
   const account = text(get('account'))
-  const disbursed = num(get('disbursed'))
-  let outcome = 'pending'
-  if (account || disbursed > 0) outcome = 'disbursed'
-  else if (appStatus === 'APPROVED') outcome = 'approved'
-  else if (appStatus === 'REJECTED') outcome = 'rejected'
   return {
     id: text(get('id')) || text(get('loanId')),
     loanId: text(get('loanId')),
     appStatus,
-    loanStatus: text(get('loanStatus')).toUpperCase(),
-    outcome,
+    loanStatus,
+    outcome: outcomeOf(loanStatus),
     channel: text(get('channel')),
     account,
     branch: text(get('branch')),
@@ -94,6 +120,7 @@ function toRecord(row, at) {
     phone: text(get('phone')),
     segment: segmentName(get('segment')),
     cbc: cbcGroup(get('cbc')),
+    cbcScore: cbcScore(get('cbc')),
     officer: text(get('officer')),
     product: text(get('product')),
     loanType: text(get('loanType')),
@@ -102,15 +129,19 @@ function toRecord(row, at) {
     maturity: parseDate(get('maturity')),
     currency: text(get('currency')).toUpperCase(),
     requested: num(get('requested')),
-    disbursed,
+    disbursed: num(get('disbursed')),
     cycle: text(get('cycle')),
     term: text(get('term')),
     rate: text(get('rate')),
-    fees: num(get('upfrontFee')) + num(get('disburseFee')) + num(get('processingFee')),
+    upfrontFee: num(get('upfrontFee')),
+    disburseFee: num(get('disburseFee')),
+    processingFee: num(get('processingFee')),
+    whitelist: text(get('whitelist')) || 'Not recorded',
+    industry: text(get('industry')) || 'Not recorded',
     agent: text(get('agent')),
     province: text(get('province')),
     employer: text(get('employer')),
-    occupation: text(get('occupation')).replace(/^OCC_/, ''),
+    occupation: occupationName(get('occupation')),
     income: num(get('income')),
     reason: reasonCategory(get('reason')),
     reasonRaw: text(get('reason')),
@@ -127,7 +158,7 @@ export async function parseLoanReport(file, onProgress) {
     if (name !== sheet) { sheet = name; at = null }
     if (!at) {
       const headers = Array.from(row, normalize)
-      if (headers.includes('app_status')) {
+      if (headers.includes('app_status') && headers.includes('loan_status')) {
         at = {}
         // First match wins: Province appears twice (living address, then working address).
         for (const [key, header] of Object.entries(COLUMNS)) {
@@ -144,10 +175,10 @@ export async function parseLoanReport(file, onProgress) {
       }
       return
     }
-    if (!row[at.appStatus]) return
+    if (!row[at.appStatus] && !row[at.loanStatus]) return
     records.push(toRecord(row, at))
     if (records.length % 5000 === 0) onProgress?.(records.length)
   })
-  if (!records.length) throw new Error('No loan rows found. Expected an "LMS Loan Application DWH" export with an App_Status column.')
+  if (!records.length) throw new Error('No loan rows found. Expected an "LMS Loan Application DWH" export with App_Status and Loan_Status columns.')
   return { records, meta }
 }

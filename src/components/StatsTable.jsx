@@ -1,17 +1,20 @@
 import { useState } from 'react'
-import { downloadCsv, fmt, totalApproved, usd } from '../lib/analyze.js'
+import { Download } from 'lucide-react'
+import { approvalRate, downloadCsv, fmt, usd } from '../lib/analyze.js'
+import { Button } from './Widgets.jsx'
 
-const ratio = (a, b) => (b ? (a / b) * 100 : 0)
 const percent = (v) => `${v.toFixed(1)}%`
+const money = (v) => usd(Math.round(v))
 
 const STAT_COLUMNS = [
   { id: 'apps', label: 'Applications', get: (g) => g.apps, format: fmt },
-  { id: 'approvedAll', label: 'Approved', get: totalApproved, format: fmt },
-  { id: 'approvalRate', label: 'Approval rate', get: (g) => ratio(totalApproved(g), g.apps), format: percent, bar: true },
-  { id: 'rejected', label: 'Rejected', get: (g) => g.rejected, format: fmt },
   { id: 'disbursed', label: 'Disbursed', get: (g) => g.disbursed, format: fmt },
-  { id: 'takeUp', label: 'Take-up', get: (g) => ratio(g.disbursed, totalApproved(g)), format: percent },
+  { id: 'approvalRate', label: 'Approval rate', get: approvalRate, format: percent, bar: true },
+  { id: 'active', label: 'Active', get: (g) => g.active, format: fmt },
+  { id: 'closed', label: 'Paid off', get: (g) => g.closed, format: fmt },
+  { id: 'rejected', label: 'Rejected', get: (g) => g.rejected, format: fmt },
   { id: 'disbursedUsd', label: 'Disbursed USD', get: (g) => g.disbursedUsd, format: usd },
+  { id: 'revenueUsd', label: 'Fee revenue', get: (g) => g.revenueUsd, format: money },
   { id: 'avgRequested', label: 'Avg requested', get: (g) => (g.apps ? g.requestedUsd / g.apps : 0), format: usd },
 ]
 
@@ -55,8 +58,8 @@ export default function StatsTable({ rows, nameLabel, order, filename, limit = 5
         </table>
       </div>
       <div className="table-foot">
-        {sorted.length > limit && <button onClick={() => setAll(!all)}>{all ? `Show top ${limit}` : `Show all ${fmt(sorted.length)} rows`}</button>}
-        <button onClick={exportCsv}>Export CSV</button>
+        {sorted.length > limit && <Button onClick={() => setAll(!all)}>{all ? `Show top ${limit}` : `Show all ${fmt(sorted.length)} rows`}</Button>}
+        <Button onClick={exportCsv}><Download size={15} aria-hidden /> Export CSV</Button>
       </div>
     </>
   )

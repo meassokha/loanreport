@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import { fmt, short } from '../lib/analyze.js'
+import { easeOut, hover, rise, spring } from '../lib/motion.js'
 
 export function Card({ title, note, actions, children, wide }) {
   return (
-    <section className={wide ? 'card wide' : 'card'}>
+    <motion.section className={wide ? 'card panel wide' : 'card panel'} initial={rise.hidden} animate={rise.show}
+      whileHover={hover.panel} transition={spring.snappy}>
       <header>
         <div>
           <h2>{title}</h2>
@@ -12,15 +15,19 @@ export function Card({ title, note, actions, children, wide }) {
         {actions}
       </header>
       {children}
-    </section>
+    </motion.section>
   )
 }
 
 export function Segmented({ options, value, onChange }) {
+  const pill = useId()
   return (
     <div className="segmented">
       {options.map(([id, label]) => (
-        <button key={id} className={id === value ? 'on' : ''} onClick={() => onChange(id)}>{label}</button>
+        <motion.button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)} whileTap={hover.tap}>
+          {id === value && <motion.span layoutId={pill} className="segmented-pill" transition={spring.snappy} />}
+          <span>{label}</span>
+        </motion.button>
       ))}
     </div>
   )
@@ -42,7 +49,10 @@ export function BarList({ items, format = fmt, detail, color = 'var(--series-1)'
       {items.map((i) => (
         <li key={i.label} title={`${i.label}: ${fmt(i.value)}`}>
           {onSelect ? <button className="label link" onClick={() => onSelect(i)}>{i.label}</button> : <span className="label">{i.label}</span>}
-          <span className="track"><span style={{ width: `${max ? (i.value / max) * 100 : 0}%`, background: color }} /></span>
+          <span className="track">
+            <motion.span style={{ width: `${max ? (i.value / max) * 100 : 0}%`, backgroundColor: color }}
+              initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.6, ease: easeOut }} />
+          </span>
           <span className="value">{format(i.value)}{detail && <small>{detail(i)}</small>}</span>
         </li>
       ))}
@@ -109,7 +119,7 @@ export function Chart({ data, series, type = 'bar', height = 240, format = short
             const h = y(base) - top
             const gap = base && h > 3 ? 1.5 : 0
             base += v
-            return <rect key={`${d.key}-${s.key}`} x={x(i) - barW / 2} y={top} width={barW} height={Math.max(h - gap, 0.5)} fill={s.color} rx={barW > 10 ? 2 : 0} />
+            return <rect key={`${d.key}-${s.key}`} x={x(i) - barW / 2} y={top} width={barW} height={Math.max(h - gap, 0.5)} fill={s.color} rx={barW > 10 ? 5 : 1} />
           })
         })}
         {type === 'line' && series.map((s) => (

@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
-import { DIMENSIONS, breakdown, pct, usd } from '../lib/analyze.js'
+import { DIMENSIONS, breakdown, dimensionById, isUnknown, pct, usd } from '../lib/analyze.js'
 import { BarList, Card } from './charts.jsx'
 import StatsTable from './StatsTable.jsx'
 
 export default function Segments({ records, stats, rate }) {
   const [dim, setDim] = useState('province')
-  const dimension = DIMENSIONS.find((d) => d.id === dim)
-  const rows = useMemo(() => breakdown(records, dimension, rate).sort((a, b) => b.apps - a.apps), [records, dimension, rate])
-  const known = rows.filter((g) => g.key !== 'Not recorded')
-  const top = (field) => [...known].sort((a, b) => b[field] - a[field]).slice(0, 10).filter((g) => g[field]).map((g) => ({ label: g.key, value: g[field] }))
+  const dimension = dimensionById(dim)
+  const rows = useMemo(() => breakdown(records, dimension, rate), [records, dimension, rate])
+  const known = rows.filter((g) => !isUnknown(dimension, g.key))
+  const top = (field) => [...known].sort((a, b) => b[field] - a[field]).slice(0, 10).filter((g) => g[field]).map((g) => ({ label: g.name, value: g[field] }))
 
   return (
     <>
