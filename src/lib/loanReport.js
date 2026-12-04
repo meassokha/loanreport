@@ -1,0 +1,153 @@
+import { readXlsxRows } from './xlsx.js'
+
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
+
+// Report times have no zone, so they are stored and read back as UTC.
+export function parseDate(v) {
+  if (!v) return null
+  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?/i.exec(v)
+  if (m) {
+    let hour = Number(m[4] || 0)
+    if (m[7]) hour = (hour % 12) + (m[7].toLowerCase() === 'pm' ? 12 : 0)
+    return Date.UTC(Number(m[3]), MONTHS[m[2].toLowerCase()], Number(m[1]), hour, Number(m[5] || 0), Number(m[6] || 0))
+  }
+  const serial = Number(v)
+  if (serial > 20000 && serial < 80000) return Math.round((serial - 25569) * 86400000)
+  return null
+}
+
+const BLANK = new Set(['', '-', '~', 'NA', 'N/A'])
+const text = (v) => {
+  const s = (v ?? '').replace(/\s+/g, ' ').trim()
+  return BLANK.has(s) ? '' : s
+}
+const num = (v) => {
+  const n = Number(String(v ?? '').replace(/,/g, ''))
+  return Number.isFinite(n) ? n : 0
+}
+
+// "5. Collars (white & Blue)" and "5. Collars (White & Blue)" are the same segment.
+const segmentName = (v) =>
+  text(v).replace(/^\d+\.\s*/, '').replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace('Coperate', 'Corporate')
+
+export function reasonCategory(raw) {
+  const s = text(raw)
+  if (!s) return 'No reason recorded'
+  if (/due to dscr/i.test(s)) return 'Rejected due to DSCR'
+  if (/less than min loan limit/i.test(s)) return 'Eligible amount below minimum loan limit'
+  if (/^dscr\s*:/i.test(s)) return 'Score details only (no reason text)'
+  if (/^SE\d+\s*-/.test(s)) return s.replace(/\d+\+? days/g, 'N days')
+  if (/^B2B/i.test(s)) {
+    const message = s.replace(/^B2B\w*\s+(\d+\s+)?/i, '').replace(/\s*\[[^\]]*\]/g, '').replace(/position\s*\d+/i, 'position')
+    return `CBC data error: ${message}`
+  }
+  if (/^[\d.]+$/.test(s)) return 'Numeric code only'
+  return s
+}
+
+export function cbcGroup(raw) {
+  const s = text(raw)
+  if (!s) return 'No CBC score'
+  if (/^[A-Z]{2}\d*$/i.test(s)) return s.toUpperCase()
+  const n = Number(s)
+  if (!Number.isFinite(n)) return 'Other'
+  if (n < 400) return 'Score below 400'
+  if (n >= 800) return 'Score 800+'
+  const low = Math.floor(n / 100) * 100
+  return `Score ${low}–${low + 99}`
+}
+
+const COLUMNS = {
+  id: 'app_id', appStatus: 'app_status', loanStatus: 'loan_status', channel: 'app_channel',
+  account: 'loan_account', branch: 'branch', loanId: 'loan_id', cif: 'cif', name: 'cust_name',
+  phone: 'phone_number', segment: 'customer_segment', cbc: 'cbc_score', officer: 'loan_officer_id',
+  product: 'product_description', loanType: 'loan_type', applied: 'applied_date', disbursedOn: 'disb_date',
+  maturity: 'maturity_date', currency: 'currency', requested: 'requested_amount', disbursed: 'amount_disbursed',
+  cycle: 'loan_cycle', term: 'loan_term', rate: 'int_rate', upfrontFee: 'upfront_fee',
+  disburseFee: 'disburse_fee', processingFee: 'processing_fee', agent: 'wcx_name', province: 'province',
+  employer: 'company_name', occupation: 'occupation', income: 'monthly_income', reason: 'rejected_reason',
+  custStatus: 'cust_status',
+}
+
+const normalize = (h) => (h ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+function toRecord(row, at) {
+  const get = (k) => (at[k] === undefined ? undefined : row[at[k]])
+  const appStatus = text(get('appStatus')).toUpperCase()
+  const account = text(get('account'))
+  const disbursed = num(get('disbursed'))
+  let outcome = 'pending'
+  if (account || disbursed > 0) outcome = 'disbursed'
+  else if (appStatus === 'APPROVED') outcome = 'approved'
+  else if (appStatus === 'REJECTED') outcome = 'rejected'
+  return {
+    id: text(get('id')) || text(get('loanId')),
+    loanId: text(get('loanId')),
+    appStatus,
+    loanStatus: text(get('loanStatus')).toUpperCase(),
+    outcome,
+    channel: text(get('channel')),
+    account,
+    branch: text(get('branch')),
+    cif: text(get('cif')),
+    name: text(get('name')),
+    phone: text(get('phone')),
+    segment: segmentName(get('segment')),
+    cbc: cbcGroup(get('cbc')),
+    officer: text(get('officer')),
+    product: text(get('product')),
+    loanType: text(get('loanType')),
+    applied: parseDate(get('applied')),
+    disbursedOn: parseDate(get('disbursedOn')),
+    maturity: parseDate(get('maturity')),
+    currency: text(get('currency')).toUpperCase(),
+    requested: num(get('requested')),
+    disbursed,
+    cycle: text(get('cycle')),
+    term: text(get('term')),
+    rate: text(get('rate')),
+    fees: num(get('upfrontFee')) + num(get('disburseFee')) + num(get('processingFee')),
+    agent: text(get('agent')),
+    province: text(get('province')),
+    employer: text(get('employer')),
+    occupation: text(get('occupation')).replace(/^OCC_/, ''),
+    income: num(get('income')),
+    reason: reasonCategory(get('reason')),
+    reasonRaw: text(get('reason')),
+    custStatus: text(get('custStatus')),
+  }
+}
+
+export async function parseLoanReport(file, onProgress) {
+  const records = []
+  const meta = { period: '', generated: '', generatedAt: 0 }
+  let at = null
+  let sheet = ''
+  await readXlsxRows(file, (row, name) => {
+    if (name !== sheet) { sheet = name; at = null }
+    if (!at) {
+      const headers = Array.from(row, normalize)
+      if (headers.includes('app_status')) {
+        at = {}
+        // First match wins: Province appears twice (living address, then working address).
+        for (const [key, header] of Object.entries(COLUMNS)) {
+          const i = headers.indexOf(header)
+          if (i >= 0) at[key] = i
+        }
+        return
+      }
+      for (const cell of row) {
+        if (!cell) continue
+        if (/^from\s*:/i.test(cell)) meta.period = cell.trim()
+        const g = /generated by\s*:.*?\bon\s+(.+)$/i.exec(cell)
+        if (g) { meta.generated = g[1].trim(); meta.generatedAt = parseDate(meta.generated) ?? 0 }
+      }
+      return
+    }
+    if (!row[at.appStatus]) return
+    records.push(toRecord(row, at))
+    if (records.length % 5000 === 0) onProgress?.(records.length)
+  })
+  if (!records.length) throw new Error('No loan rows found. Expected an "LMS Loan Application DWH" export with an App_Status column.')
+  return { records, meta }
+}
