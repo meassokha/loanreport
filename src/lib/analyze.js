@@ -13,6 +13,9 @@ export const FEES = [
 
 export const isDisbursed = (r) => r.outcome === 'active' || r.outcome === 'closed'
 export const passedDecision = (r) => r.appStatus === 'APPROVED'
+// The export has no salaried flag, so it is read from the occupation.
+export const SALARIED_OCCUPATIONS = ['Employee', 'Worker', 'Government officer', 'Professor', 'Management staff']
+const salaried = new Set(SALARIED_OCCUPATIONS)
 
 const int = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
@@ -61,12 +64,13 @@ export function applyFilters(records, filters) {
 }
 
 const emptyStats = () => ({
-  apps: 0, active: 0, closed: 0, rejected: 0, disbursed: 0, passed: 0, passedRejected: 0,
+  apps: 0, salaried: 0, active: 0, closed: 0, rejected: 0, disbursed: 0, passed: 0, passedRejected: 0,
   requestedUsd: 0, disbursedUsd: 0, upfrontUsd: 0, disburseUsd: 0, processingUsd: 0, revenueUsd: 0,
 })
 
 function add(s, r, rate) {
   s.apps++
+  if (salaried.has(r.occupation)) s.salaried++
   s[r.outcome]++
   s.requestedUsd += toUsd(r, r.requested, rate)
   if (passedDecision(r)) {

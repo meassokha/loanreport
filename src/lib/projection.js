@@ -10,6 +10,9 @@ export const SCENARIOS = [
 // One field per input the user can change; `unit` drives the label and step.
 export const FIELDS = [
   { id: 'growth', label: 'Monthly application growth', unit: '%', step: 0.5, hint: 'Change in applications each month' },
+  { id: 'salaried', label: 'Self-declared as salary earner', unit: '% of applications', step: 0.5, hint: 'Employee, worker, government officer, professor or management staff' },
+  // manual: the reports hold no history for it, so the user types it in.
+  { id: 'valida', label: 'Found in Valida', unit: '% of self-declared salary earners', step: 0.5, hint: 'Not in the reports, enter your own figure', manual: true },
   { id: 'approval', label: 'Approval rate', unit: '%', step: 0.1, hint: 'Applications approved and disbursed' },
   { id: 'avgLoan', label: 'Average disbursed amount', unit: 'USD', step: 10, hint: 'Per approved loan' },
   { id: 'payoff', label: 'Open loans paid off per month', unit: '%', step: 0.5, hint: 'Share of the open portfolio that closes' },
@@ -47,12 +50,18 @@ export function deriveDefaults(history, window) {
   const apps = sum(recent, 'apps')
   const disbursed = sum(recent, 'disbursed')
   const disbursedUsd = sum(recent, 'disbursedUsd')
+  // Summaries exported before salary earners were counted have none, so those months are skipped.
+  const counted = (rows) => rows.filter((m) => m.salaried > 0)
+  const withSalary = counted(recent).length ? counted(recent) : counted(history)
+  const withSalaryApps = sum(withSalary, 'apps')
   // Closed loans per loan-month of exposure: cumulative loans disbursed at the end of each month.
   let cumulative = 0
   let exposure = 0
   for (const m of history) { cumulative += m.disbursed; exposure += cumulative }
   const base = {
     growth: round(trend(history), 1),
+    salaried: withSalaryApps ? round((sum(withSalary, 'salaried') / withSalaryApps) * 100, 2) : 0,
+    valida: '',
     approval: apps ? round((disbursed / apps) * 100, 2) : 0,
     avgLoan: disbursed ? round(disbursedUsd / disbursed, 0) : 0,
     payoff: exposure ? round(clamp((sum(history, 'closed') / exposure) * 100, 0, 50), 1) : 0,
@@ -78,13 +87,13 @@ export function project(input, { startApps, openLoans, lastMonth, horizon }) {
     const disbursedUsd = approved * input.avgLoan
     const paidOff = (open * input.payoff) / 100
     open = open - paidOff + approved
-    rows.push({ key: addMonths(lastMonth, t), apps, approved, disbursedUsd, paidOff, open, revenueUsd: (disbursedUsd * input.fee) / 100 })
+    rows.push({ key: addMonths(lastMonth, t), apps, salaried: (apps * input.salaried) / 100, valida: (apps * input.salaried * input.valida) / 10000, approved, disbursedUsd, paidOff, open, revenueUsd: (disbursedUsd * input.fee) / 100 })
   }
   return rows
 }
 
 export const totals = (rows) => ({
-  apps: sum(rows, 'apps'), approved: sum(rows, 'approved'), disbursedUsd: sum(rows, 'disbursedUsd'),
+  apps: sum(rows, 'apps'), salaried: sum(rows, 'salaried'), valida: sum(rows, 'valida'), approved: sum(rows, 'approved'), disbursedUsd: sum(rows, 'disbursedUsd'),
   revenueUsd: sum(rows, 'revenueUsd'), open: rows.length ? rows[rows.length - 1].open : 0,
 })
 
@@ -104,14 +113,14 @@ export function exportProjection({ inputs, runs, history, context }) {
     ...FIELDS.map((f) => [`${f.label} (${f.unit})`, ...SCENARIOS.map((s) => n(inputs[s.id][f.id], 'text'))]),
     [],
     head(['Total over projection', ...SCENARIOS.map((s) => s.label)]),
-    ...[['Applications', 'apps', 'int'], ['Approved loans', 'approved', 'int'], ['Disbursed USD', 'disbursedUsd', 'usd'], ['Fee revenue USD', 'revenueUsd', 'usd'], ['Open loans at end', 'open', 'int']]
+    ...[['Applications', 'apps', 'int'], ['Self-declared salary earners', 'salaried', 'int'], ['Found in Valida', 'valida', 'int'], ['Approved loans', 'approved', 'int'], ['Disbursed USD', 'disbursedUsd', 'usd'], ['Fee revenue USD', 'revenueUsd', 'usd'], ['Open loans at end', 'open', 'int']]
       .map(([label, key, style]) => [label, ...SCENARIOS.map((s) => n(totals(runs[s.id])[key], style))]),
   ]
-  const monthHead = head(['Month', 'Applications', 'Approved loans', 'Disbursed USD', 'Fee revenue USD', 'Paid off', 'Open loans'])
-  const sheet = (id) => [monthHead, ...runs[id].map((r) => [r.key, n(r.apps), n(r.approved), n(r.disbursedUsd, 'usd'), n(r.revenueUsd, 'usd'), n(r.paidOff), n(r.open)])]
-  const past = [head(['Month', 'Applications', 'Approved loans', 'Disbursed USD', 'Fee revenue USD', 'Active', 'Paid off', 'Rejected']),
-    ...history.map((m) => [m.key, n(m.apps), n(m.disbursed), n(m.disbursedUsd, 'usd'), n(m.revenueUsd, 'usd'), n(m.active), n(m.closed), n(m.rejected)])]
-  const widths = [28, 16, 16, 16, 16, 14, 14]
+  const monthHead = head(['Month', 'Applications', 'Self-declared salary earners', 'Found in Valida', 'Approved loans', 'Disbursed USD', 'Fee revenue USD', 'Paid off', 'Open loans'])
+  const sheet = (id) => [monthHead, ...runs[id].map((r) => [r.key, n(r.apps), n(r.salaried), n(r.valida), n(r.approved), n(r.disbursedUsd, 'usd'), n(r.revenueUsd, 'usd'), n(r.paidOff), n(r.open)])]
+  const past = [head(['Month', 'Applications', 'Self-declared salary earners', 'Approved loans', 'Disbursed USD', 'Fee revenue USD', 'Active', 'Paid off', 'Rejected']),
+    ...history.map((m) => [m.key, n(m.apps), n(m.salaried), n(m.disbursed), n(m.disbursedUsd, 'usd'), n(m.revenueUsd, 'usd'), n(m.active), n(m.closed), n(m.rejected)])]
+  const widths = [28, 28, 18, 16, 16, 16, 16, 14, 14]
   const blob = buildWorkbook([
     { name: 'Assumptions', rows: assumptions, widths: [40, 16, 16, 16] },
     ...SCENARIOS.map((s) => ({ name: s.label, rows: sheet(s.id), widths, freeze: true })),

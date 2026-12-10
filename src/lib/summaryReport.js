@@ -9,7 +9,7 @@ export const STAT_COLUMNS = [
   ['Passed but rejected', 'passedRejected', 'int'], ['Requested USD', 'requestedUsd', 'usd'],
   ['Disbursed USD', 'disbursedUsd', 'usd'], ['Upfront fee USD', 'upfrontUsd', 'usd'],
   ['Disbursement fee USD', 'disburseUsd', 'usd'], ['Processing fee USD', 'processingUsd', 'usd'],
-  ['Fee revenue USD', 'revenueUsd', 'usd'],
+  ['Fee revenue USD', 'revenueUsd', 'usd'], ['Self-declared salary earners', 'salaried', 'int'],
 ]
 const GROUP_IDS = ['term', 'cbc', 'occupation', 'whitelist', 'industry', 'province', 'segment', 'amount', 'currency', 'channel', 'custStatus']
 
@@ -34,7 +34,7 @@ export function exportSummary(records, rate, filters) {
     ['Filters applied', applied],
     [],
     head(['Measure', 'Value']),
-    kpi('Applications', s.apps), kpi('Unique customers', s.customers), kpi('Passed app decision', s.passed),
+    kpi('Applications', s.apps), kpi('Self-declared salary earner applications', s.salaried), kpi('Unique customers', s.customers), kpi('Passed app decision', s.passed),
     kpi('Approved & disbursed', s.disbursed), kpi('Active (open)', s.active), kpi('Paid off (closed)', s.closed),
     kpi('Rejected', s.rejected), kpi('Passed app decision but rejected', s.passedRejected),
     kpi('Approval rate', approvalRate(s) / 100, 'pct'), kpi('Requested USD', Math.round(s.requestedUsd), 'usd'),
@@ -75,7 +75,9 @@ const num = (v) => Number(String(v ?? '').replace(/,/g, '')) || 0
 export function statsFromRow(headers, row) {
   const s = {}
   for (const [header, key] of STAT_COLUMNS) {
-    const i = headers.indexOf(header.toLowerCase())
+    let i = headers.indexOf(header.toLowerCase())
+    // Earlier exports called this column "Salary earners".
+    if (i < 0 && key === 'salaried') i = headers.indexOf('salary earners')
     s[key] = i >= 0 ? num(row[i]) : 0
   }
   return s

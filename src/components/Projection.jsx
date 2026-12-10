@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { Banknote, Download, Landmark, Receipt, RotateCcw, Users } from 'lucide-react'
+import { BadgeCheck, Banknote, Briefcase, Download, Landmark, Receipt, RotateCcw, Users } from 'lucide-react'
 import { breakdown, dimensionById, fmt, periodLabel, usd } from '../lib/analyze.js'
 import { FIELDS, SCENARIOS, deriveDefaults, exportProjection, project, totals } from '../lib/projection.js'
 import { stagger } from '../lib/motion.js'
@@ -17,8 +17,8 @@ const METRICS = {
 }
 const WHATIF = ['cbc', 'term', 'occupation']
 
-function NumberInput({ value, step, onChange, label }) {
-  return <input className="cell-input" type="number" step={step} value={value} aria-label={label} onChange={(e) => onChange(e.target.value)} />
+function NumberInput({ value, step, onChange, label, placeholder }) {
+  return <input className="cell-input" type="number" step={step} value={value} placeholder={placeholder} aria-label={label} onChange={(e) => onChange(e.target.value)} />
 }
 
 function WhatIf({ records, rate, onUse }) {
@@ -69,8 +69,8 @@ function WhatIf({ records, rate, onUse }) {
 
 // history: [{ key: 'YYYY-MM', apps, ..., partial? }]; records: raw rows, when any are attached.
 export default function Projection({ history, records, rate }) {
-  const [horizon, setHorizon] = useState(6)
-  const [months, setMonths] = useState(3)
+  const [horizon, setHorizon] = useState(12)
+  const [months, setMonths] = useState(12)
   const [partialMode, setPartialMode] = useState('skip')
   const [edits, setEdits] = useState({})
   const [metric, setMetric] = useState('disbursedUsd')
@@ -89,8 +89,11 @@ export default function Projection({ history, records, rate }) {
   const defaults = useMemo(() => deriveDefaults(used, months), [used, months])
   const lastMonth = used[used.length - 1].key
   const inputs = useMemo(() => Object.fromEntries(SCENARIOS.map((s) => [s.id, Object.fromEntries(FIELDS.map((f) => {
-    const v = edits[s.id]?.[f.id]
-    return [f.id, v == null || v === '' ? defaults.scenarios[s.id][f.id] : Number(v) || 0]
+    // A typed-in field with nothing entered for a scenario follows the Base figure.
+    const own = edits[s.id]?.[f.id]
+    const v = f.manual && (own == null || own === '') ? edits.base?.[f.id] : own
+    if (v != null && v !== '') return [f.id, Number(v) || 0]
+    return [f.id, f.manual ? 0 : defaults.scenarios[s.id][f.id]]
   }))])), [edits, defaults])
   const startApps = Number(edits.startApps) > 0 ? Number(edits.startApps) : defaults.startApps
   const openLoans = Number(edits.openLoans) >= 0 && edits.openLoans != null && edits.openLoans !== '' ? Number(edits.openLoans) : defaults.openLoans
@@ -116,12 +119,17 @@ export default function Projection({ history, records, rate }) {
   ]
   const edited = Object.keys(edits).length > 0
   const base = sums.base
+  const hasValida = SCENARIOS.some((s) => edits[s.id]?.valida)
+  const validaBase = edits.base?.valida
   const shown = runs[view]
 
   return (
     <>
       <motion.div className="kpis four" initial="hidden" animate="show" variants={stagger}>
         <Kpi label={`Applications · ${horizon} months`} icon={Users} value={base.apps} format={fmt} sub={`Base scenario · ${fmt(defaults.startApps)} a month to start`} />
+        <Kpi label="Self-declared salary earners" icon={Briefcase} tone={2} value={base.salaried} format={fmt} sub={`${inputs.base.salaried.toFixed(2)}% of applications`} />
+        <Kpi label="Found in Valida" icon={BadgeCheck} tone={3} value={validaBase ? base.valida : 'Not entered'} format={fmt}
+          sub={validaBase ? `${inputs.base.valida.toFixed(2)}% of self-declared salary earners` : 'Enter the % under Assumptions'} />
         <Kpi label="Approved loans" icon={Landmark} tone={3} value={base.approved} format={fmt} sub={`${inputs.base.approval.toFixed(2)}% approval`} />
         <Kpi label="Disbursed" icon={Banknote} value={base.disbursedUsd} format={money} sub={`Optimistic ${money(sums.up.disbursedUsd)} · Pessimistic ${money(sums.down.disbursedUsd)}`} />
         <Kpi label="Fee revenue" icon={Receipt} tone={2} value={base.revenueUsd} format={money} sub={`Optimistic ${money(sums.up.revenueUsd)} · Pessimistic ${money(sums.down.revenueUsd)}`} />
@@ -161,7 +169,8 @@ export default function Projection({ history, records, rate }) {
                     <td>{f.label} <small className="note">({f.unit}) · {f.hint}</small></td>
                     {SCENARIOS.map((s) => (
                       <td key={s.id} className="num">
-                        <NumberInput label={`${f.label}, ${s.label}`} step={f.step} value={edits[s.id]?.[f.id] ?? defaults.scenarios[s.id][f.id]} onChange={(v) => setEdit(s.id, f.id, v)} />
+                        <NumberInput label={`${f.label}, ${s.label}`} step={f.step} value={edits[s.id]?.[f.id] ?? defaults.scenarios[s.id][f.id]}
+                          placeholder={f.manual ? (s.id !== 'base' && validaBase) || 'Enter %' : undefined} onChange={(v) => setEdit(s.id, f.id, v)} />
                       </td>
                     ))}
                   </tr>
@@ -182,7 +191,7 @@ export default function Projection({ history, records, rate }) {
             <table>
               <thead><tr><th>Measure</th>{SCENARIOS.map((s) => <th key={s.id} className="num">{s.label}</th>)}</tr></thead>
               <tbody>
-                {[['Applications', 'apps', fmt], ['Approved loans', 'approved', fmt], ['Disbursed', 'disbursedUsd', money], ['Fee revenue', 'revenueUsd', money], ['Open loans at end', 'open', fmt]].map(([label, key, f]) => (
+                {[['Applications', 'apps', fmt], ['Self-declared salary earners', 'salaried', fmt], ...(hasValida ? [['Found in Valida', 'valida', fmt]] : []), ['Approved loans', 'approved', fmt], ['Disbursed', 'disbursedUsd', money], ['Fee revenue', 'revenueUsd', money], ['Open loans at end', 'open', fmt]].map(([label, key, f]) => (
                   <tr key={key}><td>{label}</td>{SCENARIOS.map((s) => <td key={s.id} className="num">{f(sums[s.id][key])}</td>)}</tr>
                 ))}
               </tbody>
@@ -193,10 +202,10 @@ export default function Projection({ history, records, rate }) {
         <Card wide title="Projected months" actions={<Segmented value={view} onChange={setView} options={SCENARIOS.map((s) => [s.id, s.label])} />}>
           <div className="scroll">
             <table>
-              <thead><tr><th>Month</th><th className="num">Applications</th><th className="num">Approved loans</th><th className="num">Disbursed</th><th className="num">Fee revenue</th><th className="num">Paid off</th><th className="num">Open loans</th></tr></thead>
+              <thead><tr><th>Month</th><th className="num">Applications</th><th className="num">Self-declared salary earners</th><th className="num">Found in Valida</th><th className="num">Approved loans</th><th className="num">Disbursed</th><th className="num">Fee revenue</th><th className="num">Paid off</th><th className="num">Open loans</th></tr></thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.key}><td>{periodLabel(r.key)}</td><td className="num">{fmt(r.apps)}</td><td className="num">{fmt(r.approved)}</td>
+                  <tr key={r.key}><td>{periodLabel(r.key)}</td><td className="num">{fmt(r.apps)}</td><td className="num">{fmt(r.salaried)}</td><td className="num">{hasValida ? fmt(r.valida) : '–'}</td><td className="num">{fmt(r.approved)}</td>
                     <td className="num">{money(r.disbursedUsd)}</td><td className="num">{money(r.revenueUsd)}</td><td className="num">{fmt(r.paidOff)}</td><td className="num">{fmt(r.open)}</td></tr>
                 ))}
               </tbody>
