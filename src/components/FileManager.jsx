@@ -31,7 +31,7 @@ export default function FileManager({ files, loading, compact, onAdd, onToggle, 
             <Upload size={28} aria-hidden />
           </motion.span>
           <h2>{files.length ? 'Add more reports' : 'Attach loan application reports'}</h2>
-          <p>Drop one or more “LMS Loan Application DWH” .xlsx files here. Files are read in your browser and are not uploaded anywhere.</p>
+          <p>Drop raw “LMS Loan Application DWH” .xlsx files, or summary workbooks exported from this dashboard. Files are read in your browser and are not uploaded anywhere.</p>
           <Button variant="primary" onClick={() => input.current.click()}>Choose files</Button>
           <input ref={input} type="file" accept=".xlsx" multiple hidden onChange={(e) => { onAdd([...e.target.files]); e.target.value = '' }} />
         </motion.div>
@@ -43,7 +43,7 @@ export default function FileManager({ files, loading, compact, onAdd, onToggle, 
               <span className="file-icon"><FileSpreadsheet size={20} aria-hidden /></span>
               <div>
                 <b>{f.meta.period.replace(/^From:\s*/i, '') || f.name}</b>
-                <small title={f.name}>{fmt(f.records.length)} rows · {f.name}</small>
+                <small title={f.name}>{f.kind === 'summary' ? `Summary · ${fmt(f.summary.months.length)} months` : `${fmt(f.records.length)} rows`} · {f.name}</small>
               </div>
               <input type="checkbox" role="switch" className="switch" checked={f.active} onChange={() => onToggle(f.key)} aria-label={`Include ${f.name}`} />
               <Button className="btn-icon" onClick={() => onRemove(f.key)} aria-label={`Remove ${f.name}`}><X size={17} aria-hidden /></Button>

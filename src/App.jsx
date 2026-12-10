@@ -1,8 +1,9 @@
 import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { Briefcase, CalendarClock, FileSpreadsheet, Gauge, GitCompareArrows, LayoutDashboard, PieChart, Receipt, RotateCcw, ShieldX, Table2, Upload } from 'lucide-react'
-import { EMPTY_FILTERS, OUTCOMES, applyFilters, distinct, fmt, isoDay, mergeFiles, summarize } from './lib/analyze.js'
+import { Briefcase, CalendarClock, Download, FileSpreadsheet, Gauge, GitCompareArrows, LayoutDashboard, PieChart, TrendingUp, Receipt, RotateCcw, ShieldX, Table2, Upload } from 'lucide-react'
+import { EMPTY_FILTERS, OUTCOMES, applyFilters, distinct, fmt, isoDay, mergeFiles, summarize, timeline } from './lib/analyze.js'
 import { useTheme } from './lib/hooks.js'
+import { exportSummary } from './lib/summaryReport.js'
 import { easeOut } from './lib/motion.js'
 import Analysis from './components/Analysis.jsx'
 import AppShell from './components/AppShell.jsx'
@@ -10,6 +11,7 @@ import FileManager from './components/FileManager.jsx'
 import Listing from './components/Listing.jsx'
 import Overview from './components/Overview.jsx'
 import Periods from './components/Periods.jsx'
+import Projection from './components/Projection.jsx'
 import Rejections from './components/Rejections.jsx'
 import Revenue from './components/Revenue.jsx'
 import Segments from './components/Segments.jsx'
@@ -32,6 +34,7 @@ const RECORDS = [
 ]
 const PAGES = [...PERFORMANCE, ...BORROWERS, ...RECORDS]
 const ANALYSES = ['term', 'cbc', 'occupation']
+const PLANNING = [{ id: 'projection', label: 'Projection', icon: TrendingUp, title: 'Projection' }]
 const REPORTS = { id: 'reports', label: 'Reports', icon: FileSpreadsheet, title: 'Attached reports' }
 const SELECTS = [['whitelist', 'Whitelist program'], ['industry', 'Industry'], ['currency', 'Currency'], ['channel', 'Channel'], ['segment', 'Segment'], ['province', 'Province'], ['occupation', 'Occupation']]
 
@@ -64,7 +67,7 @@ export default function App() {
           if (data.type === 'progress') return patch(key, { rows: data.rows })
           if (data.type === 'error') patch(key, { error: data.message })
           else {
-            setFiles((f) => [...f, { key, name: file.name, active: true, records: data.records, meta: data.meta }])
+            setFiles((f) => [...f, { key, name: file.name, active: true, kind: data.kind, records: data.records, summary: data.summary, meta: data.meta }])
             setLoading((l) => l.filter((x) => x.key !== key))
           }
           finish()
@@ -93,12 +96,27 @@ export default function App() {
   const set = (key, value) => setFilters((f) => ({ ...f, [key]: value }))
   const filtered = Object.values(filters).some(Boolean)
 
+  // Monthly history for projections: summary workbooks first, then raw listings, which win for any month they cover.
+  const history = useMemo(() => {
+    const byMonth = new Map()
+    files.filter((f) => f.active && f.kind === 'summary').sort((a, b) => a.meta.generatedAt - b.meta.generatedAt)
+      .forEach((f) => f.summary.months.forEach((m) => byMonth.set(m.key, m)))
+    const months = timeline(merged.records, 'month', usdRate)
+    months.forEach((m, i) => {
+      const end = new Date(Date.UTC(Number(m.key.slice(0, 4)), Number(m.key.slice(5)), 0)).getTime()
+      byMonth.set(m.key, { ...m, partial: i === months.length - 1 && range.max < end ? { days: new Date(range.max).getUTCDate(), of: new Date(end).getUTCDate() } : null })
+    })
+    return [...byMonth.values()].sort((a, b) => a.key.localeCompare(b.key))
+  }, [files, merged, usdRate, range])
+
   const hasData = merged.records.length > 0
+  const canProject = history.length > 0
   // With nothing to analyse, the Reports page is the only useful place to be.
-  const current = hasData ? page : 'reports'
-  const title = [...PAGES, REPORTS].find((p) => p.id === current).title
+  const current = page === 'reports' ? 'reports' : page === 'projection' ? (canProject ? 'projection' : 'reports') : hasData ? page : 'reports'
+  const title = [...PAGES, ...PLANNING, REPORTS].find((p) => p.id === current).title
   const groups = [
     ...(hasData ? [{ title: 'Performance', items: PERFORMANCE }, { title: 'Borrowers & loans', items: BORROWERS }, { title: 'Records', items: RECORDS }] : []),
+    ...(canProject ? [{ title: 'Planning', items: PLANNING }] : []),
     { title: 'Data', items: [{ ...REPORTS, badge: files.length }] },
   ]
   const subtitle = hasData
@@ -108,7 +126,9 @@ export default function App() {
       merged.duplicates && `${fmt(merged.duplicates)} duplicate App IDs counted once`,
       merged.excluded && `${fmt(merged.excluded)} pending or other-status applications left out`,
     ].filter(Boolean).join(' · ')
-    : 'Analyse LMS loan listings across any number of time frames.'
+    : files.some((f) => f.kind === 'summary')
+      ? 'Summary workbooks are attached. Add a raw LMS listing to analyse applications in detail.'
+      : 'Analyse LMS loan listings across any number of time frames.'
 
   const actions = (
     <>
@@ -116,6 +136,7 @@ export default function App() {
         <input type="number" min="1" value={rate} onChange={(e) => setRate(e.target.value)} />
       </label>
       <ThemeToggle theme={theme} onChange={setTheme} />
+      <Button onClick={() => exportSummary(records, usdRate, applied)} disabled={!hasData} aria-label="Export summary to Excel"><Download size={17} aria-hidden /> <span>Export summary</span></Button>
       <Button variant="primary" onClick={() => picker.current.click()} aria-label="Add reports"><Upload size={17} aria-hidden /> <span>Add reports</span></Button>
       <input ref={picker} type="file" accept=".xlsx" multiple hidden onChange={(e) => { addFiles([...e.target.files]); e.target.value = '' }} />
     </>
@@ -134,7 +155,9 @@ export default function App() {
             onToggle={(key) => setFiles((f) => f.map((x) => (x.key === key ? { ...x, active: !x.active } : x)))} />
         )}
 
-        {hasData && current !== 'reports' && (
+        {canProject && current === 'projection' && <Projection history={history} records={merged.records} rate={usdRate} />}
+
+        {hasData && current !== 'reports' && current !== 'projection' && (
           <>
             <div className="card filters" role="group" aria-label="Filters">
               <label>From<input type="date" value={filters.from} onChange={(e) => set('from', e.target.value)} /></label>

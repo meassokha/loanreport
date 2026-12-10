@@ -124,8 +124,9 @@ export function Chart({ data, series, type = 'bar', height = 240, format = short
         })}
         {type === 'line' && series.map((s) => (
           <g key={s.key}>
-            <polyline fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" points={data.map((d, i) => `${x(i)},${y(d[s.key] || 0)}`).join(' ')} />
-            {data.map((d, i) => (data.length <= 31 || i === hover) && <circle key={d.key} cx={x(i)} cy={y(d[s.key] || 0)} r="4" fill={s.color} className="dot" />)}
+            <polyline fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeDasharray={s.dashed ? '6 5' : undefined}
+              points={data.flatMap((d, i) => (d[s.key] == null ? [] : [`${x(i)},${y(d[s.key])}`])).join(' ')} />
+            {data.map((d, i) => d[s.key] != null && (data.length <= 31 || i === hover) && <circle key={d.key} cx={x(i)} cy={y(d[s.key])} r="4" fill={s.color} className="dot" />)}
           </g>
         ))}
         {data.map((d, i) => i % every === 0 && <text key={d.key} x={x(i)} y={height - 6} textAnchor="middle">{d.label}</text>)}
@@ -133,7 +134,7 @@ export function Chart({ data, series, type = 'bar', height = 240, format = short
       {active && (
         <div className="tooltip" style={x(hover) > width / 2 ? { right: width - x(hover) + 12 } : { left: x(hover) + 12 }}>
           <strong>{active.title ?? active.label}</strong>
-          {series.map((s) => <div key={s.key}><span style={{ background: s.color }} />{s.label}<b>{format(active[s.key] || 0)}</b></div>)}
+          {series.map((s) => (active[s.key] == null && type === 'line' ? null : <div key={s.key}><span style={{ background: s.color }} />{s.label}<b>{format(active[s.key] || 0)}</b></div>))}
           {tooltipExtra && <div className="extra">{tooltipExtra(active)}</div>}
         </div>
       )}

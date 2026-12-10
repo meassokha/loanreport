@@ -1,4 +1,5 @@
 import { readXlsxRows } from './xlsx.js'
+import { statsFromRow } from './summaryReport.js'
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
 
@@ -151,14 +152,18 @@ function toRecord(row, at) {
 
 export async function parseLoanReport(file, onProgress) {
   const records = []
+  const summary = { months: [], groups: [] }
   const meta = { period: '', generated: '', generatedAt: 0 }
   let at = null
   let sheet = ''
+  let mode = null
+  let headers = []
   await readXlsxRows(file, (row, name) => {
-    if (name !== sheet) { sheet = name; at = null }
-    if (!at) {
-      const headers = Array.from(row, normalize)
+    if (name !== sheet) { sheet = name; at = null; mode = null }
+    if (!mode) {
+      headers = Array.from(row, normalize)
       if (headers.includes('app_status') && headers.includes('loan_status')) {
+        mode = 'raw'
         at = {}
         // First match wins: Province appears twice (living address, then working address).
         for (const [key, header] of Object.entries(COLUMNS)) {
@@ -167,6 +172,12 @@ export async function parseLoanReport(file, onProgress) {
         }
         return
       }
+      // Tables exported by the dashboard's own summary workbook.
+      if (headers[0] === 'month' && headers.includes('applications')) { mode = 'monthly'; return }
+      if (headers[0] === 'dimension' && headers[1] === 'group') { mode = 'groups'; return }
+      const key = headers[0]
+      if (key === 'period') meta.period = text(row[1])
+      if (key === 'generated') { meta.generated = text(row[1]); meta.generatedAt = Date.parse(meta.generated) || 0 }
       for (const cell of row) {
         if (!cell) continue
         if (/^from\s*:/i.test(cell)) meta.period = cell.trim()
@@ -175,10 +186,19 @@ export async function parseLoanReport(file, onProgress) {
       }
       return
     }
+    if (mode === 'monthly') {
+      if (/^\d{4}-\d{2}$/.test(text(row[0]))) summary.months.push({ key: text(row[0]), ...statsFromRow(headers, row) })
+      return
+    }
+    if (mode === 'groups') {
+      if (row[0] && row[1]) summary.groups.push({ dimension: text(row[0]), group: text(row[1]), ...statsFromRow(headers, row) })
+      return
+    }
     if (!row[at.appStatus] && !row[at.loanStatus]) return
     records.push(toRecord(row, at))
     if (records.length % 5000 === 0) onProgress?.(records.length)
   })
-  if (!records.length) throw new Error('No loan rows found. Expected an "LMS Loan Application DWH" export with App_Status and Loan_Status columns.')
-  return { records, meta }
+  if (!records.length && summary.months.length) return { kind: 'summary', records, summary, meta }
+  if (!records.length) throw new Error('Not a recognised report. Expected an "LMS Loan Application DWH" export, or a summary workbook exported from this dashboard.')
+  return { kind: 'raw', records, meta }
 }

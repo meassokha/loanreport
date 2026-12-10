@@ -12,7 +12,7 @@ function Change({ now, before, unit = '%' }) {
 
 export default function Periods({ files, records, filters, rate }) {
   const perFile = useMemo(() => files
-    .filter((f) => f.active)
+    .filter((f) => f.active && f.kind !== 'summary')
     .map((f) => {
       const s = summarize(applyFilters(analysable(f.records), filters), rate)
       return { ...s, key: f.key, name: `${f.meta.period.replace(/^From:\s*/i, '') || f.name}`, start: s.min ?? 0 }
